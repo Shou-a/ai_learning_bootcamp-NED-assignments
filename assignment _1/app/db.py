@@ -1,4 +1,4 @@
-"""SQLite persistence layer for the Mini Ticket Tracker starter repo.
+"""SQLite persistence layer for the Mini Ticket Tracker.
 
 All SQL queries live in this file so `app/main.py` (FastAPI) and `ui/streamlit_app.py`
 (Streamlit) stay clean and never write raw SQL directly.
@@ -62,18 +62,35 @@ def create_ticket(
     return dict(row)
 
 
-def list_tickets(db_path: Path) -> list[dict[str, Any]]:
-    """Return all tickets ordered newest first."""
+def list_tickets(
+    db_path: Path,
+    priority: str | None = None,
+    status: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return tickets ordered newest first, optionally filtered by priority and/or status."""
+    clauses: list[str] = []
+    params: list[Any] = []
+
+    if priority is not None:
+        clauses.append("priority = ?")
+        params.append(priority)
+    if status is not None:
+        clauses.append("status = ?")
+        params.append(status)
+
+    query = "SELECT * FROM tickets"
+    if clauses:
+        query += " WHERE " + " AND ".join(clauses)
+    query += " ORDER BY id DESC"
+
     with _connect(db_path) as conn:
-        # `.fetchall()` reads all matching rows from the cursor into a list.
-        rows = conn.execute("SELECT * FROM tickets ORDER BY id DESC").fetchall()
+        rows = conn.execute(query, params).fetchall()
     return [dict(row) for row in rows]
 
 
 def get_ticket(db_path: Path, ticket_id: int) -> dict[str, Any] | None:
     """Return a single ticket by ID, or None if not found."""
     with _connect(db_path) as conn:
-        # `.fetchone()` returns one sqlite3.Row, or None if no row matched.
         row = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
     return dict(row) if row is not None else None
 
@@ -86,10 +103,28 @@ def update_ticket(
 ) -> dict[str, Any] | None:
     """Update status and/or priority for a ticket in SQLite.
 
-    Student TODO:
-    1. Call `get_ticket(db_path, ticket_id)`. If it is `None`, return `None`.
-    2. Keep the existing `status` or `priority` whenever the new argument is `None`.
-    3. Run a parameterized `UPDATE tickets SET status = ?, priority = ? WHERE id = ?`
-       query, commit, and return the updated row as a `dict`.
+    Returns the updated row as a dict, or None if the ticket ID does not exist.
     """
-    raise NotImplementedError("TODO: implement update_ticket")
+    existing = get_ticket(db_path, ticket_id)
+    if existing is None:
+        return None
+
+    new_status = status if status is not None else existing["status"]
+    new_priority = priority if priority is not None else existing["priority"]
+
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE tickets SET status = ?, priority = ? WHERE id = ?",
+            (new_status, new_priority, ticket_id),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+    return dict(row) if row is not None else None
+
+
+def delete_ticket(db_path: Path, ticket_id: int) -> bool:
+    """Delete a ticket by ID. Returns True if deleted, or False if not found."""
+    with _connect(db_path) as conn:
+        cursor = conn.execute("DELETE FROM tickets WHERE id = ?", (ticket_id,))
+        conn.commit()
+        return cursor.rowcount > 0

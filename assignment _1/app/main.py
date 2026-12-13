@@ -1,14 +1,14 @@
-"""FastAPI entrypoint for the Mini Ticket Tracker starter repo."""
+"""FastAPI entrypoint for the Mini Ticket Tracker API."""
 
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Query, status
 
 from app import db
-from app.schemas import TicketCreate, TicketOut, TicketUpdate
+from app.schemas import Priority, Status, TicketCreate, TicketOut, TicketUpdate
 
 # Load variables from `.env` (like DB_PATH) before calling `os.getenv(...)`.
 load_dotenv()
@@ -37,20 +37,26 @@ def create_app(db_path: Path | None = None) -> FastAPI:
 
     @application.get("/health")
     def health() -> dict[str, str]:
+        """Return API health check status."""
         return {"status": "ok"}
 
     @application.get("/tickets", response_model=list[TicketOut])
-    def get_tickets() -> list[dict]:
-        return db.list_tickets(application.state.db_path)
+    def get_tickets(
+        priority: Priority | None = Query(default=None, description="Filter tickets by priority"),
+        ticket_status: Status | None = Query(
+            default=None, alias="status", description="Filter tickets by status"
+        ),
+    ) -> list[dict]:
+        """List saved tickets, optionally filtered by priority and/or status."""
+        return db.list_tickets(
+            application.state.db_path,
+            priority=priority,
+            status=ticket_status,
+        )
 
     @application.post("/tickets", response_model=TicketOut, status_code=status.HTTP_201_CREATED)
     def post_ticket(payload: TicketCreate) -> dict:
-        # FastAPI already validated `payload` against `TicketCreate` before this line runs.
-        if not payload.title.strip():
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Title cannot be blank whitespace.",
-            )
+        """Create a new ticket in SQLite and return the saved record."""
         return db.create_ticket(
             application.state.db_path,
             title=payload.title,
@@ -60,15 +66,29 @@ def create_app(db_path: Path | None = None) -> FastAPI:
 
     @application.patch("/tickets/{ticket_id}", response_model=TicketOut)
     def patch_ticket(ticket_id: int, payload: TicketUpdate) -> dict:
-        # Student TODO:
-        # 1. Call `db.update_ticket(application.state.db_path, ticket_id, payload.status, payload.priority)`
-        # 2. If `updated is None`, raise `HTTPException(status_code=404, detail="Ticket not found")`
-        # 3. Return `updated`
-        _ = (ticket_id, payload)
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="TODO: implement PATCH /tickets/{ticket_id}",
+        """Update a ticket's status and/or priority, returning 404 if not found."""
+        updated = db.update_ticket(
+            application.state.db_path,
+            ticket_id,
+            status=payload.status,
+            priority=payload.priority,
         )
+        if updated is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Ticket {ticket_id} not found",
+            )
+        return updated
+
+    @application.delete("/tickets/{ticket_id}", status_code=status.HTTP_204_NO_CONTENT)
+    def remove_ticket(ticket_id: int) -> None:
+        """Delete a ticket by ID, returning 404 if not found."""
+        deleted = db.delete_ticket(application.state.db_path, ticket_id)
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Ticket {ticket_id} not found",
+            )
 
     return application
 
